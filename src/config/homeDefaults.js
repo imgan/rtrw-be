@@ -53,6 +53,12 @@ export const HOME_DEFAULTS = {
     deskripsi: 'Hubungi penanggung jawab bidang jika membutuhkan tindakan cepat atau bantuan darurat di lingkungan warga.',
     darurat: 'Pusat Bantuan Darurat Medis & Damkar: 112 (Bebas Pulsa)',
   },
+  // Tombol chat WhatsApp melayang di beranda; nomor kosong = tombol disembunyikan.
+  whatsapp: {
+    nomor: '',
+    label: 'Chat Pengurus RT',
+    pesan: 'Halo Pengurus RT 04 / RW 08, saya ingin bertanya.',
+  },
   footer: {
     deskripsi:
       'Sistem Portal Administrasi dan Transparansi Lingkungan Warga Sukamaju. Mewujudkan tata kelola akar rumput yang akuntabel, rukun, guyub, dan berkeadaban.',
