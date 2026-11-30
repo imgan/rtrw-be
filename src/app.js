@@ -14,6 +14,13 @@ import { pool } from './config/db.js';
 
 const app = express();
 
+// Di belakang reverse proxy (Nginx, Cloudflare, dsb.), isi TRUST_PROXY dengan jumlah proxy
+// agar batas login membaca IP asli pengguna, bukan IP proxy yang sama untuk semua orang.
+if (process.env.TRUST_PROXY) {
+  const hops = Number(process.env.TRUST_PROXY);
+  app.set('trust proxy', Number.isNaN(hops) ? process.env.TRUST_PROXY : hops);
+}
+
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 // CORS_ORIGIN: daftar domain dipisah koma, atau * untuk semua domain.
 const corsOrigin = process.env.CORS_ORIGIN?.trim();

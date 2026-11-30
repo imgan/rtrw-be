@@ -2,14 +2,16 @@
 import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import { pool } from '../src/config/db.js';
+import { randomPassword, randomPin } from '../src/utils/identity.js';
 
 const MARKER = '_dummy_seed';
-const PASSWORD = 'Dummy@123';
-const PIN = '123456';
+// Kredensial dummy dibuat acak setiap kali seed dijalankan (tidak pernah disimpan di kode).
+const PASSWORD = randomPassword();
+const PIN = randomPin();
 const NAMA_BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
 // Urutan hapus mengikuti foreign key: anak lebih dulu.
-const TABLES = ['letters', 'payments', 'official_mutations', 'officials', 'projects', 'activities', 'facilities', 'contacts', 'announcements', 'cash_transactions', 'users', 'roles'];
+const TABLES = ['letters', 'payments', 'official_mutations', 'officials', 'projects', 'activities', 'facilities', 'sliders', 'contacts', 'announcements', 'cash_transactions', 'users', 'roles'];
 
 // [nama, jk, status keluarga, tgl lahir, opsi]; anggota pertama adalah kepala keluarga pemegang no. WA.
 const FAMILIES = [
@@ -126,17 +128,26 @@ const FACILITIES = [
   { nama: 'Bank Sampah Harmoni', kategori: 'Kebersihan', deskripsi: 'Tempat warga menyetor sampah terpilah untuk ditabung. Saat ini tutup sementara karena mesin pencacah rusak.', lokasi: 'Ujung Blok D', kondisi: 'rusak', jam_operasional: 'Sabtu, 08.00–11.00 WIB', penanggung_jawab: 'Seksi Kebersihan RT 04', fotos: photos('bank-sampah', 2) },
 ];
 
+const SLIDERS = [
+  { judul: 'Gotong Royong Menjaga Lingkungan', keterangan: 'Bersama warga RT 04 / RW 08 menjaga kebersihan dan keamanan kampung.', gambar: '/images/dummy/kerja-bakti-1.jpg', tautan: '#kegiatan', teks_tombol: 'Lihat Kegiatan' },
+  { judul: 'Semarak HUT RI ke-81', keterangan: 'Dokumentasi lomba Agustusan dan panjat pinang warga.', gambar: '/images/dummy/hut-ri-1.jpg', tautan: '#kegiatan', teks_tombol: 'Lihat Dokumentasi' },
+  { judul: 'Balai Warga Siap Digunakan', keterangan: 'Fasilitas umum dapat dipinjam warga untuk rapat dan acara keluarga.', gambar: '/images/dummy/balai-1.jpg', tautan: '#fasilitas', teks_tombol: 'Lihat Fasilitas' },
+];
+
+// Kelompok konten bergambar; yang belum tercatat di marker ditambahkan tanpa mengganggu data dummy lain.
+const GALLERY_TABLES = ['activities', 'facilities', 'sliders'];
+
 async function seedGallery(conn, ids) {
-  ids.activities = [];
-  ids.facilities = [];
-  for (const row of [...ACTIVITIES, DRAFT_ACTIVITY]) {
-    const [result] = await conn.query('INSERT INTO activities SET ?', [row]);
-    ids.activities.push(result.insertId);
-  }
-  for (const [i, row] of FACILITIES.entries()) {
-    const [result] = await conn.query('INSERT INTO facilities SET ?', [{ ...row, urutan: i + 1 }]);
-    ids.facilities.push(result.insertId);
-  }
+  const insertAll = async (table, rows, ordered) => {
+    ids[table] = [];
+    for (const [i, row] of rows.entries()) {
+      const [result] = await conn.query(`INSERT INTO ${table} SET ?`, [ordered ? { ...row, urutan: i + 1 } : row]);
+      ids[table].push(result.insertId);
+    }
+  };
+  if (!ids.activities?.length) await insertAll('activities', [...ACTIVITIES, DRAFT_ACTIVITY], false);
+  if (!ids.facilities?.length) await insertAll('facilities', FACILITIES, true);
+  if (!ids.sliders?.length) await insertAll('sliders', SLIDERS, true);
 }
 
 async function readMarker(conn) {
@@ -317,11 +328,11 @@ try {
   const existing = await readMarker(conn);
   if (removing && !existing) {
     console.log('• Tidak ada data dummy yang tercatat');
-  } else if (!removing && existing && !existing.activities) {
-    // Seed lama belum punya kegiatan & fasilitas: tambahkan saja tanpa mengganggu data dummy lain.
+  } else if (!removing && existing && GALLERY_TABLES.some((t) => !existing[t]?.length)) {
+    const missing = GALLERY_TABLES.filter((t) => !existing[t]?.length);
     await seedGallery(conn, existing);
     await conn.query('UPDATE settings SET `value` = ? WHERE `key` = ?', [JSON.stringify(existing), MARKER]);
-    console.log(`✔ activities: ${existing.activities.length} baris\n✔ facilities: ${existing.facilities.length} baris`);
+    for (const t of missing) console.log(`✔ ${t}: ${existing[t].length} baris`);
   } else if (!removing && existing) {
     console.log('• Data dummy sudah ada. Jalankan npm run db:dummy:remove untuk menghapusnya.');
   } else {

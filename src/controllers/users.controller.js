@@ -1,9 +1,8 @@
-import { randomInt } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { pool } from '../config/db.js';
 import { canGrant, parsePermissions } from '../config/permissions.js';
 import { HttpError } from '../utils/httpError.js';
-import { defaultPinFromBirthdate, normalizePhone } from '../utils/identity.js';
+import { normalizePhone, randomPassword, randomPin } from '../utils/identity.js';
 
 export const USER_SELECT = `
   SELECT u.*, r.nama AS role_nama, r.slug AS role_slug, r.permissions AS role_permissions
@@ -15,10 +14,12 @@ const FIELDS = [
 ];
 
 export function toPublicUser(row) {
-  const { pin_hash, password_hash, role_nama, role_slug, role_permissions, ...user } = row;
+  const { pin_hash, password_hash, token_version, role_nama, role_slug, role_permissions, ...user } = row;
   return {
     ...user,
     is_active: Boolean(user.is_active),
+    must_change_pin: Boolean(user.must_change_pin),
+    must_change_password: Boolean(user.must_change_password),
     has_password: Boolean(password_hash),
     role: { id: user.role_id, nama: role_nama, slug: role_slug },
     permissions: parsePermissions(role_permissions),
@@ -109,18 +110,22 @@ export async function create(req, res) {
   }
   assertCanGrant(req.user, (await findRole(data.role_id)).permissions);
 
-  // Anggota keluarga tanpa PIN & tanggal lahir tetap bisa didata; PIN acak berarti belum bisa login sampai direset.
-  const pin = req.body.pin || defaultPinFromBirthdate(data.tanggal_lahir) || String(randomInt(100000, 1000000));
+  // PIN tidak pernah diturunkan dari data diri. Tanpa PIN dari admin, dibuat acak dan ditampilkan sekali.
+  // Kredensial yang ditentukan admin bersifat sementara: wajib diganti pemilik akun saat login pertama.
+  const pin = req.body.pin || randomPin();
   data.pin_hash = await bcrypt.hash(String(pin), 10);
+  data.must_change_pin = 1;
   if (req.body.password) {
     if (!data.username) throw new HttpError(422, 'Username wajib diisi bila password diatur', { username: 'Username wajib diisi' });
     data.password_hash = await bcrypt.hash(String(req.body.password), 10);
+    data.must_change_password = 1;
   }
 
   const [result] = await pool.query('INSERT INTO users SET ?', [data]);
   res.status(201).json({
     message: 'Data pengguna berhasil ditambahkan',
     data: toPublicUser(await findUser(result.insertId)),
+    credential: req.body.pin ? undefined : { jenis: 'PIN', nilai: pin },
   });
 }
 
@@ -135,15 +140,21 @@ export async function update(req, res) {
   if (isSelf && (data.is_active === 0 || leaving || (data.role_id && Number(data.role_id) !== target.role_id))) {
     throw new HttpError(422, 'Anda tidak dapat menonaktifkan, mengubah role, atau mengubah keberadaan akun sendiri');
   }
-  if (req.body.pin) data.pin_hash = await bcrypt.hash(String(req.body.pin), 10);
+  if (req.body.pin) {
+    data.pin_hash = await bcrypt.hash(String(req.body.pin), 10);
+    if (!isSelf) data.must_change_pin = 1;
+  }
   if (req.body.password) {
     if (!(data.username ?? target.username)) {
       throw new HttpError(422, 'Username wajib diisi bila password diatur', { username: 'Username wajib diisi' });
     }
     data.password_hash = await bcrypt.hash(String(req.body.password), 10);
+    if (!isSelf) data.must_change_password = 1;
   }
   // Username dikosongkan = akses login pengurus dicabut.
   if ('username' in data && !data.username) data.password_hash = null;
+  // Kredensial akun lain diubah admin: sesi lama pemiliknya dibatalkan.
+  if (!isSelf && (data.pin_hash || 'password_hash' in data)) data.token_version = target.token_version + 1;
 
   if (Object.keys(data).length) {
     await pool.query('UPDATE users SET ? WHERE id = ?', [data, target.id]);
@@ -160,15 +171,29 @@ export async function remove(req, res) {
   res.json({ message: 'Data pengguna berhasil dihapus' });
 }
 
+// Reset memberi kredensial acak sementara (ditampilkan sekali ke admin), membatalkan semua sesi lama,
+// dan mewajibkan pemilik akun menggantinya saat login berikutnya.
 export async function resetPin(req, res) {
   const target = await findUser(req.params.id);
   assertCanGrant(req.user, parsePermissions(target.role_permissions));
 
-  const pin = defaultPinFromBirthdate(target.tanggal_lahir) || '123456';
-  await pool.query('UPDATE users SET pin_hash = ? WHERE id = ?', [await bcrypt.hash(pin, 10), target.id]);
-  res.json({
-    message: target.tanggal_lahir
-      ? 'PIN direset ke tanggal lahir (DDMMYY)'
-      : 'PIN direset ke 123456 (tanggal lahir belum diisi)',
-  });
+  const pin = randomPin();
+  await pool.query(
+    'UPDATE users SET pin_hash = ?, must_change_pin = 1, token_version = token_version + 1 WHERE id = ?',
+    [await bcrypt.hash(pin, 10), target.id]
+  );
+  res.json({ message: `PIN ${target.nama} berhasil direset`, credential: { jenis: 'PIN', nilai: pin } });
+}
+
+export async function resetPassword(req, res) {
+  const target = await findUser(req.params.id);
+  assertCanGrant(req.user, parsePermissions(target.role_permissions));
+  if (!target.username) throw new HttpError(422, 'Pengguna ini tidak memiliki akun login pengurus');
+
+  const password = randomPassword();
+  await pool.query(
+    'UPDATE users SET password_hash = ?, must_change_password = 1, token_version = token_version + 1 WHERE id = ?',
+    [await bcrypt.hash(password, 10), target.id]
+  );
+  res.json({ message: `Password @${target.username} berhasil direset`, credential: { jenis: 'Password', nilai: password } });
 }

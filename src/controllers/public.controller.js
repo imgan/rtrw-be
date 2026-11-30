@@ -6,7 +6,7 @@ import { getCashSummary, getRecentCash } from './cash.controller.js';
 const withPhotos = (rows) => rows.map((row) => ({ ...row, fotos: parseArray(row.fotos) }));
 
 export async function home(_req, res) {
-  const [settings, kas, mutasi, [announcements], [contacts], [activities], [facilities]] = await Promise.all([
+  const [settings, kas, mutasi, [announcements], [contacts], [activities], [facilities], [sliders]] = await Promise.all([
     getHomeSettings(),
     getCashSummary(),
     getRecentCash(5),
@@ -22,6 +22,9 @@ export async function home(_req, res) {
     pool.query(
       'SELECT id, nama, kategori, deskripsi, lokasi, kondisi, jam_operasional, penanggung_jawab, fotos FROM facilities WHERE is_active = 1 ORDER BY urutan ASC, id ASC'
     ),
+    pool.query(
+      'SELECT id, judul, keterangan, gambar, tautan, teks_tombol FROM sliders WHERE is_active = 1 ORDER BY urutan ASC, id ASC'
+    ),
   ]);
 
   res.json({
@@ -32,6 +35,7 @@ export async function home(_req, res) {
       contacts,
       activities: withPhotos(activities),
       facilities: withPhotos(facilities),
+      sliders,
     },
   });
 }

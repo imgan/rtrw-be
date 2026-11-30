@@ -46,5 +46,6 @@ router.post('/', userRules(true), validate, users.create);
 router.put('/:id', idParam, userRules(false), validate, users.update);
 router.delete('/:id', idParam, validate, users.remove);
 router.patch('/:id/reset-pin', idParam, validate, users.resetPin);
+router.patch('/:id/reset-password', idParam, validate, users.resetPassword);
 
 export default router;

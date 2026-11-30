@@ -3,6 +3,7 @@ import 'dotenv/config';
 import { readFile } from 'node:fs/promises';
 import mysql from 'mysql2/promise';
 import bcrypt from 'bcryptjs';
+import { randomPassword, randomPin } from '../src/utils/identity.js';
 import { HOME_DEFAULTS } from '../src/config/homeDefaults.js';
 import { STRUKTUR_DEFAULTS } from '../src/config/strukturDefaults.js';
 import { SYSTEM_ROLES } from '../src/config/permissions.js';
@@ -16,10 +17,12 @@ const {
   SEED_ADMIN_NIK = '3276000000000001',
   SEED_ADMIN_NAME = 'Administrator',
   SEED_ADMIN_PHONE = '081234567890',
-  SEED_ADMIN_PIN = '123456',
   SEED_ADMIN_USERNAME = 'admin',
-  SEED_ADMIN_PASSWORD = 'Admin@RT04',
 } = process.env;
+
+// Tanpa nilai bawaan di kode: bila tidak diisi di .env, dibuat acak dan ditampilkan sekali saat akun dibuat.
+const SEED_ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD || randomPassword();
+const SEED_ADMIN_PIN = process.env.SEED_ADMIN_PIN || randomPin();
 
 async function columnExists(conn, table, column) {
   const [[{ n }]] = await conn.query(
@@ -53,6 +56,16 @@ async function migrateUsers(conn) {
          ADD UNIQUE KEY uq_users_username (username)`
     );
     console.log('✔ Kolom username & password ditambahkan');
+  }
+
+  if (!(await columnExists(conn, 'users', 'token_version'))) {
+    await conn.query(
+      `ALTER TABLE users
+         ADD COLUMN must_change_pin TINYINT(1) NOT NULL DEFAULT 0 AFTER pin_hash,
+         ADD COLUMN must_change_password TINYINT(1) NOT NULL DEFAULT 0 AFTER must_change_pin,
+         ADD COLUMN token_version INT UNSIGNED NOT NULL DEFAULT 0 AFTER must_change_password`
+    );
+    console.log('✔ Kolom wajib-ganti kredensial & versi token ditambahkan');
   }
 
   if (!(await columnExists(conn, 'users', 'status_keluarga'))) {
@@ -91,14 +104,16 @@ async function seedAdmin(conn) {
 
   if (rows.length === 0) {
     await conn.query(
-      `INSERT INTO users (username, password_hash, role_id, nik, nama, no_wa, jabatan, pin_hash, blok, no_rumah)
-       VALUES (?, ?, ?, ?, ?, ?, 'Ketua RT 04', ?, 'B', '24')`,
+      `INSERT INTO users (username, password_hash, role_id, nik, nama, no_wa, jabatan, pin_hash, blok, no_rumah,
+         must_change_pin, must_change_password)
+       VALUES (?, ?, ?, ?, ?, ?, 'Ketua RT 04', ?, 'B', '24', 1, 1)`,
       [SEED_ADMIN_USERNAME, passwordHash, adminRole.id, SEED_ADMIN_NIK, SEED_ADMIN_NAME, SEED_ADMIN_PHONE,
         await bcrypt.hash(SEED_ADMIN_PIN, 10)]
     );
-    console.log(`✔ Admin dibuat — username: ${SEED_ADMIN_USERNAME}, password: ${SEED_ADMIN_PASSWORD}`);
+    console.log(`✔ Admin dibuat — username: ${SEED_ADMIN_USERNAME}, password: ${SEED_ADMIN_PASSWORD}, PIN: ${SEED_ADMIN_PIN}`);
+    console.log('  Simpan sekarang; kredensial ini wajib diganti saat login pertama.');
   } else if (!rows[0].username) {
-    await conn.query('UPDATE users SET username = ?, password_hash = ?, role_id = ? WHERE id = ?', [
+    await conn.query('UPDATE users SET username = ?, password_hash = ?, role_id = ?, must_change_password = 1 WHERE id = ?', [
       SEED_ADMIN_USERNAME, passwordHash, adminRole.id, rows[0].id,
     ]);
     console.log(`✔ Akun admin diberi login — username: ${SEED_ADMIN_USERNAME}, password: ${SEED_ADMIN_PASSWORD}`);

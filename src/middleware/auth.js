@@ -13,20 +13,30 @@ export async function authenticate(req, _res, next) {
 
   let payload;
   try {
-    payload = jwt.verify(token, process.env.JWT_SECRET);
+    payload = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
   } catch {
     return next(new HttpError(401, 'Sesi telah berakhir, silakan masuk kembali'));
   }
 
   const [rows] = await pool.query(
-    `SELECT u.id, u.nama, u.is_active, u.keberadaan, r.slug AS role, r.permissions
+    `SELECT u.id, u.nama, u.is_active, u.keberadaan, u.token_version, u.must_change_pin, u.must_change_password,
+       r.slug AS role, r.permissions
      FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ?`,
     [payload.sub]
   );
   const user = rows[0];
   if (!user || !user.is_active || user.keberadaan !== 'netap') return next(new HttpError(401, 'Akun tidak ditemukan atau dinonaktifkan'));
+  // Token dari sebelum reset/ganti kredensial (versi berbeda) tidak berlaku lagi.
+  if (payload.ver !== user.token_version) return next(new HttpError(401, 'Sesi telah berakhir, silakan masuk kembali'));
 
-  req.user = { sub: user.id, nama: user.nama, role: user.role, permissions: parsePermissions(user.permissions) };
+  const portal = payload.portal === 'pengurus' ? 'pengurus' : 'warga';
+  const mustChange = portal === 'pengurus' ? user.must_change_password : user.must_change_pin;
+  // Selama kredensial sementara belum diganti, hanya endpoint akun (/api/auth/*) yang boleh dipakai.
+  if (mustChange && !req.originalUrl.startsWith('/api/auth/')) {
+    return next(new HttpError(403, 'Ganti PIN / password Anda terlebih dahulu', undefined, 'MUST_CHANGE_CREDENTIAL'));
+  }
+
+  req.user = { sub: user.id, nama: user.nama, role: user.role, portal, permissions: parsePermissions(user.permissions) };
   next();
 }
 

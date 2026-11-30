@@ -10,6 +10,16 @@ export const announcements = crudController({
   orderBy: 'tanggal DESC, id DESC',
 });
 
+export const sliders = crudController({
+  table: 'sliders',
+  label: 'Slider',
+  fields: ['judul', 'keterangan', 'gambar', 'tautan', 'teks_tombol', 'urutan', 'is_active'],
+  booleans: ['is_active'],
+  searchable: ['judul', 'keterangan'],
+  filters: { active: 'is_active' },
+  orderBy: 'urutan ASC, id ASC',
+});
+
 export const activities = crudController({
   table: 'activities',
   label: 'Kegiatan',

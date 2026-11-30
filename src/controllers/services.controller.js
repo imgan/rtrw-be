@@ -123,6 +123,8 @@ const LETTER_SELECT = `
   LEFT JOIN users b ON b.id = l.acc_bendahara_by
   LEFT JOIN users k ON k.id = l.acc_ketua_by`;
 
+const todayWib = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
+
 // Urutan ACC; tahap berikutnya hanya bisa dilakukan setelah tahap sebelumnya.
 const ACC_STEPS = ['sekretaris', 'bendahara', 'ketua'];
 const ROMAN_MONTHS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
@@ -207,7 +209,8 @@ export const letters = {
     await assertUserExists(userId);
     const [result] = await pool.query('INSERT INTO letters SET ?', [{
       user_id: userId,
-      tanggal_pengajuan: req.body.tanggal_pengajuan || new Date().toISOString().slice(0, 10),
+      // Warga tidak boleh menentukan tanggal pengajuan sendiri (mis. tanggal mundur).
+      tanggal_pengajuan: (manage && req.body.tanggal_pengajuan) || todayWib(),
       jenis_surat: req.body.jenis_surat,
       keperluan: req.body.keperluan,
       tanggal_pelaksanaan: req.body.tanggal_pelaksanaan || null,

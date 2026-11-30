@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS users (
   status_keluarga ENUM('suami','istri','anak','lainnya') NULL,
   keberadaan      ENUM('netap','pindah','meninggal') NOT NULL DEFAULT 'netap',
   pin_hash       VARCHAR(100)  NOT NULL,
+  must_change_pin       TINYINT(1)   NOT NULL DEFAULT 0,
+  must_change_password  TINYINT(1)   NOT NULL DEFAULT 0,
+  token_version         INT UNSIGNED NOT NULL DEFAULT 0,
   is_active       TINYINT(1)    NOT NULL DEFAULT 1,
   last_login_at   DATETIME      NULL,
   created_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -88,6 +91,20 @@ CREATE TABLE IF NOT EXISTS contacts (
   is_active   TINYINT(1)    NOT NULL DEFAULT 1,
   created_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Slider gambar di atas sambutan beranda
+CREATE TABLE IF NOT EXISTS sliders (
+  id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  judul         VARCHAR(120)  NULL,
+  keterangan    VARCHAR(255)  NULL,
+  gambar        VARCHAR(255)  NOT NULL,
+  tautan        VARCHAR(255)  NULL,
+  teks_tombol   VARCHAR(40)   NULL,
+  urutan        INT           NOT NULL DEFAULT 0,
+  is_active     TINYINT(1)    NOT NULL DEFAULT 1,
+  created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Kegiatan warga; fotos = JSON array URL gambar, foto pertama jadi sampul
