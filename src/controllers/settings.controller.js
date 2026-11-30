@@ -2,11 +2,12 @@ import { pool } from '../config/db.js';
 import { HOME_DEFAULTS } from '../config/homeDefaults.js';
 import { STRUKTUR_DEFAULTS } from '../config/strukturDefaults.js';
 import { HttpError } from '../utils/httpError.js';
+import { SAFE_FILE_PATH } from '../utils/paths.js';
 
 // Setiap key settings punya nilai bawaan; nilai tersimpan digabung di atasnya per section.
 const REGISTRY = {
-  home: { defaults: HOME_DEFAULTS, message: 'Konten beranda berhasil disimpan' },
-  struktur: { defaults: STRUKTUR_DEFAULTS, message: 'Pengaturan struktur berhasil disimpan' },
+  home: { defaults: HOME_DEFAULTS, message: 'Konten beranda berhasil disimpan', files: ['siaga.gambar', 'wilayah.gambar_denah'] },
+  struktur: { defaults: STRUKTUR_DEFAULTS, message: 'Pengaturan struktur berhasil disimpan', files: ['sk.file'] },
 };
 
 function entry(key) {
@@ -34,7 +35,8 @@ export async function getSettings(key) {
 export const getHomeSettings = () => getSettings('home');
 
 // Hanya menyimpan section & field yang dikenal; tipe angka mengikuti nilai bawaan.
-function sanitize(defaults, body) {
+// Field berkas (files) wajib berupa path unggahan/aset, agar tidak bisa diisi URL javascript: dan sejenisnya.
+function sanitize({ defaults, files = [] }, body) {
   const clean = {};
   for (const [section, values] of Object.entries(defaults)) {
     clean[section] = {};
@@ -42,6 +44,9 @@ function sanitize(defaults, body) {
       const value = body?.[section]?.[key];
       if (value === undefined || value === null) continue;
       clean[section][key] = typeof def === 'number' ? Number(value) || 0 : String(value).trim().slice(0, 2000);
+      if (files.includes(`${section}.${key}`) && clean[section][key] && !SAFE_FILE_PATH.test(clean[section][key])) {
+        throw new HttpError(422, 'Berkas harus diunggah melalui formulir', { [`${section}.${key}`]: 'Alamat berkas tidak valid' });
+      }
     }
   }
   return clean;
@@ -52,10 +57,10 @@ export async function show(req, res) {
 }
 
 export async function update(req, res) {
-  const { defaults, message } = entry(req.params.key);
+  const registry = entry(req.params.key);
   await pool.query(
     'INSERT INTO settings (`key`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)',
-    [req.params.key, JSON.stringify(sanitize(defaults, req.body))]
+    [req.params.key, JSON.stringify(sanitize(registry, req.body))]
   );
-  res.json({ message, data: await getSettings(req.params.key) });
+  res.json({ message: registry.message, data: await getSettings(req.params.key) });
 }

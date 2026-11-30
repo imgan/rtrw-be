@@ -21,5 +21,6 @@ export function errorHandler(err, _req, res, _next) {
   res.status(status).json({
     message: status >= 500 ? 'Terjadi kesalahan pada server' : err.message,
     errors: err.details,
+    reason: err.reason,
   });
 }

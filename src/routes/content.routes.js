@@ -1,18 +1,19 @@
 import { Router } from 'express';
 import { body, param } from 'express-validator';
-import { activities, announcements, contacts, facilities } from '../controllers/content.controller.js';
+import { activities, announcements, contacts, facilities, sliders } from '../controllers/content.controller.js';
 import * as cash from '../controllers/cash.controller.js';
 import * as settings from '../controllers/settings.controller.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { uploadFile } from '../middleware/upload.js';
 import * as officials from '../controllers/officials.controller.js';
+import { SAFE_FILE_PATH } from '../utils/paths.js';
 
 const router = Router();
 
 // Hak akses per modul (lihat src/config/permissions.js).
 router.use(authenticate);
-router.use('/settings/home', authorize('home.manage'));
+router.use(['/settings/home', '/sliders'], authorize('home.manage'));
 router.use('/settings/struktur', authorize('struktur.manage'));
 router.use('/uploads', authorize('home.manage', 'struktur.manage', 'activities.manage', 'facilities.manage'));
 router.use('/announcements', authorize('announcements.manage'));
@@ -24,6 +25,7 @@ router.use(['/officials', '/official-mutations'], authorize('struktur.manage'));
 
 const idParam = param('id').isInt({ min: 1 }).withMessage('ID tidak valid');
 const field = (required) => (name) => (required ? body(name) : body(name).optional());
+const fotoRule = () => body('foto').optional({ values: 'falsy' }).matches(SAFE_FILE_PATH).withMessage('Foto harus diunggah melalui formulir');
 
 /** Daftarkan GET/POST/PUT/DELETE standar untuk satu resource. */
 function resource(path, ctrl, rules) {
@@ -51,6 +53,7 @@ const officialRules = (required) => {
     body('warna').optional().isIn(['blue', 'green', 'dark', 'amber']).withMessage('Warna tidak valid'),
     body('nik').optional({ values: 'falsy' }).matches(/^\d{16}$/).withMessage('NIK harus 16 digit angka'),
     body('no_wa').optional({ values: 'falsy' }).matches(/^[\d+()\s-]{8,20}$/).withMessage('Nomor WhatsApp tidak valid'),
+    fotoRule(),
     body('urutan').optional().isInt().toInt(),
     body('is_utama').optional().isBoolean().toBoolean(),
     body('is_active').optional().isBoolean().toBoolean(),
@@ -73,6 +76,7 @@ router.post(
   body('nama').trim().isLength({ min: 3, max: 120 }).withMessage('Nama pejabat baru minimal 3 karakter'),
   body('nik').optional({ values: 'falsy' }).matches(/^\d{16}$/).withMessage('NIK harus 16 digit angka'),
   body('no_wa').optional({ values: 'falsy' }).matches(/^[\d+()\s-]{8,20}$/).withMessage('Nomor WhatsApp tidak valid'),
+  fotoRule(),
   body('tanggal_efektif').isISO8601().withMessage('Tanggal efektif wajib diisi'),
   body('status').optional().isIn(['disahkan', 'diproses']),
   validate,
@@ -109,8 +113,22 @@ resource('/announcements', announcements, (required) => {
 // Foto hanya boleh menunjuk berkas di server sendiri.
 const photoRules = [
   body('fotos').optional().isArray({ max: 8 }).withMessage('Maksimal 8 foto'),
-  body('fotos.*').matches(/^\/(uploads|images)\/[\w/-]+\.\w+$/).withMessage('Alamat foto tidak valid'),
+  body('fotos.*').matches(SAFE_FILE_PATH).withMessage('Alamat foto tidak valid'),
 ];
+
+resource('/sliders', sliders, (required) => {
+  const f = field(required);
+  return [
+    f('gambar').matches(SAFE_FILE_PATH).withMessage('Gambar slider wajib diunggah'),
+    body('judul').optional({ values: 'falsy' }).isLength({ max: 120 }),
+    body('keterangan').optional({ values: 'falsy' }).isLength({ max: 255 }),
+    // Hanya anchor beranda, path aplikasi, atau URL http(s); mencegah tautan javascript:.
+    body('tautan').optional({ values: 'falsy' }).matches(/^(#[\w-]*|\/[^\s]*|https?:\/\/\S+)$/).withMessage('Tautan harus diawali #, /, atau http(s)://'),
+    body('teks_tombol').optional({ values: 'falsy' }).isLength({ max: 40 }),
+    body('urutan').optional().isInt().toInt(),
+    body('is_active').optional().isBoolean().toBoolean(),
+  ];
+});
 
 resource('/activities', activities, (required) => {
   const f = field(required);
