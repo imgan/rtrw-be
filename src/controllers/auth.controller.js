@@ -1,16 +1,10 @@
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import { pool } from '../config/db.js';
 import { parsePermissions } from '../config/permissions.js';
 import { HttpError } from '../utils/httpError.js';
 import { isNik, isWeakPassword, isWeakPin, normalizePhone } from '../utils/identity.js';
+import { signToken } from '../utils/token.js';
 import { USER_SELECT, toPublicUser } from './users.controller.js';
-
-// `ver` mengikat token ke token_version; menaikkan versi membatalkan semua token lama akun itu.
-const signToken = (user, portal, remember) =>
-  jwt.sign({ sub: user.id, role: user.role_slug, portal, ver: user.token_version }, process.env.JWT_SECRET, {
-    expiresIn: remember ? process.env.JWT_REMEMBER_EXPIRES_IN || '30d' : process.env.JWT_EXPIRES_IN || '8h',
-  });
 
 /** Kredensial yang wajib diganti untuk portal yang sedang dipakai, atau null. */
 export const pendingChange = (user, portal) =>

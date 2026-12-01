@@ -2,10 +2,11 @@ import jwt from 'jsonwebtoken';
 import { pool } from '../config/db.js';
 import { hasPermission, parsePermissions } from '../config/permissions.js';
 import { HttpError } from '../utils/httpError.js';
+import { isRemembered, shouldRenew, signToken } from '../utils/token.js';
 
 // Verifikasi JWT lalu muat role & hak akses terbaru dari database,
 // sehingga perubahan role / penonaktifan akun berlaku tanpa menunggu token kedaluwarsa.
-export async function authenticate(req, _res, next) {
+export async function authenticate(req, res, next) {
   const [scheme, token] = (req.headers.authorization || '').split(' ');
   if (scheme !== 'Bearer' || !token) {
     return next(new HttpError(401, 'Sesi tidak ditemukan, silakan masuk kembali'));
@@ -34,6 +35,11 @@ export async function authenticate(req, _res, next) {
   // Selama kredensial sementara belum diganti, hanya endpoint akun (/api/auth/*) yang boleh dipakai.
   if (mustChange && !req.originalUrl.startsWith('/api/auth/')) {
     return next(new HttpError(403, 'Ganti PIN / password Anda terlebih dahulu', undefined, 'MUST_CHANGE_CREDENTIAL'));
+  }
+
+  // Sesi yang masih dipakai diperpanjang lewat header, sehingga pengguna aktif tidak tiba-tiba keluar.
+  if (shouldRenew(payload)) {
+    res.set('X-Session-Token', signToken({ id: user.id, role_slug: user.role, token_version: user.token_version }, portal, isRemembered(payload)));
   }
 
   req.user = { sub: user.id, nama: user.nama, role: user.role, portal, permissions: parsePermissions(user.permissions) };
