@@ -111,10 +111,9 @@ export async function create(req, res) {
   assertCanGrant(req.user, (await findRole(data.role_id)).permissions);
 
   // PIN tidak pernah diturunkan dari data diri. Tanpa PIN dari admin, dibuat acak dan ditampilkan sekali.
-  // Kredensial yang ditentukan admin bersifat sementara: wajib diganti pemilik akun saat login pertama.
+  // PIN warga tidak wajib diganti; password pengurus yang ditentukan admin tetap wajib diganti saat login pertama.
   const pin = req.body.pin || randomPin();
   data.pin_hash = await bcrypt.hash(String(pin), 10);
-  data.must_change_pin = 1;
   if (req.body.password) {
     if (!data.username) throw new HttpError(422, 'Username wajib diisi bila password diatur', { username: 'Username wajib diisi' });
     data.password_hash = await bcrypt.hash(String(req.body.password), 10);
@@ -140,10 +139,7 @@ export async function update(req, res) {
   if (isSelf && (data.is_active === 0 || leaving || (data.role_id && Number(data.role_id) !== target.role_id))) {
     throw new HttpError(422, 'Anda tidak dapat menonaktifkan, mengubah role, atau mengubah keberadaan akun sendiri');
   }
-  if (req.body.pin) {
-    data.pin_hash = await bcrypt.hash(String(req.body.pin), 10);
-    if (!isSelf) data.must_change_pin = 1;
-  }
+  if (req.body.pin) data.pin_hash = await bcrypt.hash(String(req.body.pin), 10);
   if (req.body.password) {
     if (!(data.username ?? target.username)) {
       throw new HttpError(422, 'Username wajib diisi bila password diatur', { username: 'Username wajib diisi' });
@@ -171,15 +167,15 @@ export async function remove(req, res) {
   res.json({ message: 'Data pengguna berhasil dihapus' });
 }
 
-// Reset memberi kredensial acak sementara (ditampilkan sekali ke admin), membatalkan semua sesi lama,
-// dan mewajibkan pemilik akun menggantinya saat login berikutnya.
+// Reset memberi PIN acak baru (ditampilkan sekali ke admin) dan membatalkan semua sesi lama.
+// PIN warga tidak wajib diganti; pemilik akun boleh menggantinya sendiri di Akun Saya.
 export async function resetPin(req, res) {
   const target = await findUser(req.params.id);
   assertCanGrant(req.user, parsePermissions(target.role_permissions));
 
   const pin = randomPin();
   await pool.query(
-    'UPDATE users SET pin_hash = ?, must_change_pin = 1, token_version = token_version + 1 WHERE id = ?',
+    'UPDATE users SET pin_hash = ?, must_change_pin = 0, token_version = token_version + 1 WHERE id = ?',
     [await bcrypt.hash(pin, 10), target.id]
   );
   res.json({ message: `PIN ${target.nama} berhasil direset`, credential: { jenis: 'PIN', nilai: pin } });

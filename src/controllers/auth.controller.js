@@ -6,9 +6,9 @@ import { isNik, isWeakPassword, isWeakPin, normalizePhone } from '../utils/ident
 import { signToken } from '../utils/token.js';
 import { USER_SELECT, toPublicUser } from './users.controller.js';
 
-/** Kredensial yang wajib diganti untuk portal yang sedang dipakai, atau null. */
+/** Kredensial yang wajib diganti untuk portal yang sedang dipakai, atau null. PIN warga tidak pernah wajib diganti. */
 export const pendingChange = (user, portal) =>
-  portal === 'pengurus' ? (user.must_change_password ? 'password' : null) : user.must_change_pin ? 'pin' : null;
+  portal === 'pengurus' && user.must_change_password ? 'password' : null;
 
 const sessionUser = (row, portal) => ({ ...toPublicUser(row), portal, must_change: pendingChange(row, portal) });
 
@@ -84,10 +84,8 @@ export async function login(req, res) {
     throw new HttpError(403, 'Akun Anda dinonaktifkan. Silakan hubungi pengurus RT');
   }
 
-  // PIN/password yang bisa ditebak (mis. dari NIK atau tanggal lahir) wajib diganti sebelum memakai aplikasi.
-  const weakColumn = isStaff
-    ? isWeakPassword(secret, user) && 'must_change_password'
-    : isWeakPin(secret, user) && 'must_change_pin';
+  // Password pengurus yang mudah ditebak wajib diganti; PIN warga boleh tetap dipakai (ganti sukarela di Akun Saya).
+  const weakColumn = isStaff && isWeakPassword(secret, user) && 'must_change_password';
   if (weakColumn) user[weakColumn] = 1;
 
   await pool.query(`UPDATE users SET last_login_at = NOW()${weakColumn ? `, ${weakColumn} = 1` : ''} WHERE id = ?`, [user.id]);

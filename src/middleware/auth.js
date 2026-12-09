@@ -31,7 +31,8 @@ export async function authenticate(req, res, next) {
   if (payload.ver !== user.token_version) return next(new HttpError(401, 'Sesi telah berakhir, silakan masuk kembali'));
 
   const portal = payload.portal === 'pengurus' ? 'pengurus' : 'warga';
-  const mustChange = portal === 'pengurus' ? user.must_change_password : user.must_change_pin;
+  // Hanya password pengurus yang bisa wajib diganti; PIN warga tidak memblokir pemakaian aplikasi.
+  const mustChange = portal === 'pengurus' && user.must_change_password;
   // Selama kredensial sementara belum diganti, hanya endpoint akun (/api/auth/*) yang boleh dipakai.
   if (mustChange && !req.originalUrl.startsWith('/api/auth/')) {
     return next(new HttpError(403, 'Ganti PIN / password Anda terlebih dahulu', undefined, 'MUST_CHANGE_CREDENTIAL'));
