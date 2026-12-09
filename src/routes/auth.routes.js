@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { body } from 'express-validator';
 import rateLimit from 'express-rate-limit';
 import * as auth from '../controllers/auth.controller.js';
+import * as phone from '../controllers/phone.controller.js';
 import { authenticate } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 
@@ -49,6 +50,30 @@ router.put(
   body('new_password').isLength({ min: 8, max: 72 }).withMessage('Password baru minimal 8 karakter'),
   validate,
   auth.changePassword
+);
+
+// Ganti No. WhatsApp lewat OTP; dibatasi agar tidak dipakai untuk membanjiri WhatsApp orang lain.
+const otpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Terlalu banyak permintaan kode OTP. Coba lagi dalam 15 menit.' },
+});
+router.post(
+  '/change-phone/request',
+  authenticate,
+  otpLimiter,
+  body('no_wa').trim().notEmpty().withMessage('No. WhatsApp baru wajib diisi'),
+  validate,
+  phone.requestOtp
+);
+router.post(
+  '/change-phone/verify',
+  authenticate,
+  body('otp').matches(/^\d{6}$/).withMessage('Kode OTP harus 6 digit angka'),
+  validate,
+  phone.verifyOtp
 );
 
 export default router;

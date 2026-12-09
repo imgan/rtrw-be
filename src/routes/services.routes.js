@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { body, param } from 'express-validator';
 import { LETTER_STAFF, letters, payments, projects, wargaOptions } from '../controllers/services.controller.js';
 import { letterTypes } from '../controllers/letterTypes.controller.js';
+import { ronda } from '../controllers/ronda.controller.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 
@@ -55,6 +56,37 @@ router.get('/payments/:id', canPayments, idParam, validate, payments.detail);
 router.post('/payments', canPayments, paymentRules(true), validate, payments.create);
 router.put('/payments/:id', canPayments, idParam, paymentRules(false), validate, payments.update);
 router.delete('/payments/:id', canPayments, idParam, validate, payments.remove);
+
+/* Jadwal ronda */
+const canRonda = authorize('ronda.manage');
+const monthRule = (name) => body(name).matches(/^\d{4}-(0[1-9]|1[0-2])$/).withMessage('Bulan tidak valid');
+const rondaRules = (required) => {
+  const f = field(required);
+  return [
+    f('nama').trim().isLength({ min: 3, max: 120 }).withMessage('Nama jadwal minimal 3 karakter'),
+    required ? monthRule('bulan_mulai') : monthRule('bulan_mulai').optional(),
+    required ? monthRule('bulan_selesai') : monthRule('bulan_selesai').optional(),
+    f('orang_per_malam').isInt({ min: 1, max: 20 }).withMessage('Jumlah orang per malam 1–20').toInt(),
+    f('peserta').isArray({ min: 1 }).withMessage('Pilih minimal satu peserta'),
+    body('catatan').optional({ values: 'null' }).isLength({ max: 255 }),
+  ];
+};
+router.get('/ronda', canRonda, ronda.list);
+router.get('/ronda/candidates', canRonda, ronda.candidates);
+router.get('/ronda/:id', canRonda, idParam, validate, ronda.detail);
+router.post('/ronda', canRonda, rondaRules(true), validate, ronda.create);
+router.put('/ronda/:id', canRonda, idParam, rondaRules(false), validate, ronda.update);
+router.put(
+  '/ronda/:id/malam/:tanggal',
+  canRonda,
+  idParam,
+  param('tanggal').isISO8601().withMessage('Tanggal tidak valid'),
+  body('petugas').isArray().withMessage('Petugas harus berupa daftar'),
+  validate,
+  ronda.setNight
+);
+router.post('/ronda/:id/acak', canRonda, idParam, validate, ronda.shuffle);
+router.delete('/ronda/:id', canRonda, idParam, validate, ronda.remove);
 
 /* Jenis surat & alur ACC */
 const canTypes = authorize('letters.types');

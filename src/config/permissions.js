@@ -19,6 +19,7 @@ export const PERMISSION_GROUPS = [
       { key: 'letters.manage', label: 'Kelola surat keterangan' },
       { key: 'letters.acc', label: 'ACC surat (tahap sesuai alur jenis surat)' },
       { key: 'letters.types', label: 'Jenis surat & alur ACC' },
+      { key: 'ronda.manage', label: 'Jadwal ronda' },
     ],
   },
   {
@@ -39,7 +40,7 @@ export const SYSTEM_ROLES = [
     slug: 'pengurus',
     nama: 'Pengurus RT/RW',
     deskripsi: 'Mengelola konten beranda, kas, struktur, dan data warga',
-    permissions: ['home.manage', 'announcements.manage', 'activities.manage', 'facilities.manage', 'cash.manage', 'contacts.manage', 'struktur.manage', 'users.manage', 'projects.manage', 'payments.manage', 'letters.manage'],
+    permissions: ['home.manage', 'announcements.manage', 'activities.manage', 'facilities.manage', 'cash.manage', 'contacts.manage', 'struktur.manage', 'users.manage', 'projects.manage', 'payments.manage', 'letters.manage', 'ronda.manage'],
   },
   { slug: 'sekretaris', nama: 'Sekretaris', deskripsi: 'Mengelola surat, jenis surat, dan memberi ACC surat', permissions: ['letters.manage', 'letters.acc', 'letters.types'] },
   { slug: 'bendahara', nama: 'Bendahara', deskripsi: 'Mengelola kas, pembayaran warga, dan ACC surat', permissions: ['cash.manage', 'payments.manage', 'letters.acc'] },

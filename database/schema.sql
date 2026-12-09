@@ -274,3 +274,45 @@ CREATE TABLE IF NOT EXISTS official_mutations (
   KEY idx_mutations_tanggal (tanggal_efektif),
   CONSTRAINT fk_mutations_official FOREIGN KEY (official_id) REFERENCES officials(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+-- Jadwal ronda: satu periode (mis. Juni–Desember), petugas dibagi bergilir setiap malam Minggu (Sabtu).
+CREATE TABLE IF NOT EXISTS ronda_schedules (
+  id               INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  nama             VARCHAR(120)     NOT NULL,
+  tanggal_mulai    DATE             NOT NULL,
+  tanggal_selesai  DATE             NOT NULL,
+  orang_per_malam  TINYINT UNSIGNED NOT NULL,
+  catatan          VARCHAR(255)     NULL,
+  created_at       DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at       DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Peserta periode (urutan = urutan giliran) dan petugas per malam.
+CREATE TABLE IF NOT EXISTS ronda_participants (
+  schedule_id  INT UNSIGNED      NOT NULL,
+  user_id      INT UNSIGNED      NOT NULL,
+  urutan       SMALLINT UNSIGNED NOT NULL,
+  PRIMARY KEY (schedule_id, user_id),
+  CONSTRAINT fk_rp_schedule FOREIGN KEY (schedule_id) REFERENCES ronda_schedules(id) ON DELETE CASCADE,
+  CONSTRAINT fk_rp_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS ronda_assignments (
+  schedule_id  INT UNSIGNED NOT NULL,
+  tanggal      DATE         NOT NULL,
+  user_id      INT UNSIGNED NOT NULL,
+  PRIMARY KEY (schedule_id, tanggal, user_id),
+  KEY idx_ra_user (user_id, tanggal),
+  CONSTRAINT fk_ra_schedule FOREIGN KEY (schedule_id) REFERENCES ronda_schedules(id) ON DELETE CASCADE,
+  CONSTRAINT fk_ra_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- OTP ganti No. WhatsApp: satu permintaan aktif per pengguna, kode disimpan sebagai hash.
+CREATE TABLE IF NOT EXISTS phone_change_otps (
+  user_id     INT UNSIGNED     NOT NULL PRIMARY KEY,
+  no_wa       VARCHAR(16)      NOT NULL,
+  otp_hash    VARCHAR(100)     NOT NULL,
+  attempts    TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  sent_at     DATETIME         NOT NULL,
+  expires_at  DATETIME         NOT NULL,
+  CONSTRAINT fk_pco_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
