@@ -17,9 +17,8 @@ export const PERMISSION_GROUPS = [
       { key: 'projects.manage', label: 'Pembangunan lingkungan' },
       { key: 'payments.manage', label: 'Pembayaran warga' },
       { key: 'letters.manage', label: 'Kelola surat keterangan' },
-      { key: 'letters.acc_sekretaris', label: 'ACC surat: Sekretaris' },
-      { key: 'letters.acc_bendahara', label: 'ACC surat: Bendahara' },
-      { key: 'letters.acc_ketua', label: 'ACC surat: Ketua RW/RT' },
+      { key: 'letters.acc', label: 'ACC surat (tahap sesuai alur jenis surat)' },
+      { key: 'letters.types', label: 'Jenis surat & alur ACC' },
     ],
   },
   {
@@ -42,9 +41,9 @@ export const SYSTEM_ROLES = [
     deskripsi: 'Mengelola konten beranda, kas, struktur, dan data warga',
     permissions: ['home.manage', 'announcements.manage', 'activities.manage', 'facilities.manage', 'cash.manage', 'contacts.manage', 'struktur.manage', 'users.manage', 'projects.manage', 'payments.manage', 'letters.manage'],
   },
-  { slug: 'sekretaris', nama: 'Sekretaris', deskripsi: 'Mengelola dan memberi ACC pertama surat keterangan', permissions: ['letters.manage', 'letters.acc_sekretaris'] },
-  { slug: 'bendahara', nama: 'Bendahara', deskripsi: 'Mengelola kas, pembayaran warga, dan ACC kedua surat', permissions: ['cash.manage', 'payments.manage', 'letters.acc_bendahara'] },
-  { slug: 'ketua', nama: 'Ketua RW/RT', deskripsi: 'Memberi ACC akhir surat keterangan', permissions: ['letters.acc_ketua'] },
+  { slug: 'sekretaris', nama: 'Sekretaris', deskripsi: 'Mengelola surat, jenis surat, dan memberi ACC surat', permissions: ['letters.manage', 'letters.acc', 'letters.types'] },
+  { slug: 'bendahara', nama: 'Bendahara', deskripsi: 'Mengelola kas, pembayaran warga, dan ACC surat', permissions: ['cash.manage', 'payments.manage', 'letters.acc'] },
+  { slug: 'ketua', nama: 'Ketua RW/RT', deskripsi: 'Memberi ACC surat keterangan', permissions: ['letters.acc'] },
   { slug: 'warga', nama: 'Warga', deskripsi: 'Akses portal warga tanpa hak kelola CMS', permissions: [] },
 ];
 

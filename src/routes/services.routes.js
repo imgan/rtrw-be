@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body, param } from 'express-validator';
 import { LETTER_STAFF, letters, payments, projects, wargaOptions } from '../controllers/services.controller.js';
+import { letterTypes } from '../controllers/letterTypes.controller.js';
 import { authenticate, authorize } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 
@@ -55,15 +56,38 @@ router.post('/payments', canPayments, paymentRules(true), validate, payments.cre
 router.put('/payments/:id', canPayments, idParam, paymentRules(false), validate, payments.update);
 router.delete('/payments/:id', canPayments, idParam, validate, payments.remove);
 
+/* Jenis surat & alur ACC */
+const canTypes = authorize('letters.types');
+const typeRules = (required) => [
+  field(required)('nama').trim().isLength({ min: 3, max: 100 }).withMessage('Nama jenis surat minimal 3 karakter'),
+  body('deskripsi').optional({ values: 'null' }).isLength({ max: 255 }),
+  body('wajib_data_pemohon').optional().isBoolean().toBoolean(),
+  body('is_active').optional().isBoolean().toBoolean(),
+  field(required)('approvers').isArray({ min: 1, max: 10 }).withMessage('Tambahkan minimal satu approver'),
+];
+router.get('/letter-types/options', letterTypes.options);
+router.get('/letter-types/roles', canTypes, letterTypes.roles);
+router.get('/letter-types', canTypes, letterTypes.list);
+router.post('/letter-types', canTypes, typeRules(true), validate, letterTypes.create);
+router.put('/letter-types/:id', canTypes, idParam, typeRules(false), validate, letterTypes.update);
+router.delete('/letter-types/:id', canTypes, idParam, validate, letterTypes.remove);
+
 /* Surat keterangan */
+const nikRule = (name, label) =>
+  body(name).optional({ values: 'falsy' }).trim().matches(/^\d{16}$/).withMessage(`${label} harus 16 digit angka`);
 const letterRules = (required) => {
   const f = field(required);
   return [
-    f('jenis_surat').trim().isLength({ min: 3, max: 100 }).withMessage('Jenis surat wajib diisi'),
+    f('letter_type_id').isInt({ min: 1 }).withMessage('Pilih jenis surat').toInt(),
     f('keperluan').trim().isLength({ min: 3, max: 255 }).withMessage('Keperluan wajib diisi'),
     optionalDate('tanggal_pengajuan'),
     optionalDate('tanggal_pelaksanaan'),
     body('user_id').optional({ values: 'falsy' }).isInt({ min: 1 }).withMessage('Warga tidak valid').toInt(),
+    body('pemohon_nama').optional({ values: 'falsy' }).trim().isLength({ min: 3, max: 120 }).withMessage('Nama minimal 3 karakter'),
+    nikRule('pemohon_nik', 'NIK'),
+    nikRule('pemohon_no_kk', 'No. KK'),
+    optionalDate('pemohon_tanggal_lahir'),
+    body('pemohon_alamat').optional({ values: 'falsy' }).trim().isLength({ min: 5, max: 255 }).withMessage('Alamat minimal 5 karakter'),
   ];
 };
 router.get('/letters/mine', letters.mine);
@@ -72,13 +96,7 @@ router.get('/letters/:id', idParam, validate, letters.detail);
 router.post('/letters', letterRules(true), validate, letters.create);
 router.put('/letters/:id', idParam, letterRules(false), validate, letters.update);
 router.delete('/letters/:id', idParam, validate, letters.remove);
-router.post(
-  '/letters/:id/acc',
-  idParam,
-  body('tahap').isIn(['sekretaris', 'bendahara', 'ketua']).withMessage('Tahap ACC tidak valid'),
-  validate,
-  letters.acc
-);
+router.post('/letters/:id/acc', authorize('letters.acc'), idParam, validate, letters.acc);
 router.post(
   '/letters/:id/reject',
   authorize(...LETTER_STAFF),

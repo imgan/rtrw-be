@@ -88,6 +88,13 @@ export async function remove(req, res) {
 
   const [[{ n }]] = await pool.query('SELECT COUNT(*) AS n FROM users WHERE role_id = ?', [role.id]);
   if (n > 0) throw new HttpError(422, `Role masih dipakai oleh ${n} pengguna. Pindahkan pengguna terlebih dahulu`);
+  const [types] = await pool.query(
+    'SELECT t.nama FROM letter_type_approvers a JOIN letter_types t ON t.id = a.letter_type_id WHERE a.role_id = ?',
+    [role.id]
+  );
+  if (types.length) {
+    throw new HttpError(422, `Role masih menjadi approver jenis surat: ${types.map((t) => t.nama).join(', ')}. Ubah alur ACC-nya terlebih dahulu`);
+  }
 
   await pool.query('DELETE FROM roles WHERE id = ?', [role.id]);
   res.json({ message: 'Role berhasil dihapus' });

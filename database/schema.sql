@@ -173,32 +173,67 @@ CREATE TABLE IF NOT EXISTS payments (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Surat keterangan: ACC berurutan sekretaris -> bendahara -> ketua
+-- Jenis surat & alur ACC: tiap jenis punya daftar role approver berurutan.
+CREATE TABLE IF NOT EXISTS letter_types (
+  id                  INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  nama                VARCHAR(100)  NOT NULL,
+  deskripsi           VARCHAR(255)  NULL,
+  wajib_data_pemohon  TINYINT(1)    NOT NULL DEFAULT 1,
+  is_active           TINYINT(1)    NOT NULL DEFAULT 1,
+  created_at          DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at          DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_letter_types_nama (nama)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS letter_type_approvers (
+  letter_type_id  INT UNSIGNED     NOT NULL,
+  urutan          TINYINT UNSIGNED NOT NULL,
+  role_id         INT UNSIGNED     NOT NULL,
+  PRIMARY KEY (letter_type_id, urutan),
+  CONSTRAINT fk_lta_type FOREIGN KEY (letter_type_id) REFERENCES letter_types(id) ON DELETE CASCADE,
+  CONSTRAINT fk_lta_role FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Data pemohon (pemohon_*) diisi warga saat mengajukan dan dipakai apa adanya di surat cetak.
 CREATE TABLE IF NOT EXISTS letters (
-  id                   INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  user_id              INT UNSIGNED  NOT NULL,
-  nomor_surat          VARCHAR(60)   NULL,
-  nomor_tahun          SMALLINT UNSIGNED NULL,
-  nomor_urut           INT UNSIGNED  NULL,
-  tanggal_pengajuan    DATE          NOT NULL,
-  jenis_surat          VARCHAR(100)  NOT NULL,
-  keperluan            VARCHAR(255)  NOT NULL,
-  tanggal_pelaksanaan  DATE          NULL,
-  status               ENUM('diajukan','diproses','disetujui','ditolak') NOT NULL DEFAULT 'diajukan',
-  alasan_tolak         VARCHAR(255)  NULL,
-  acc_sekretaris_by    INT UNSIGNED  NULL,
-  acc_sekretaris_at    DATETIME      NULL,
-  acc_bendahara_by     INT UNSIGNED  NULL,
-  acc_bendahara_at     DATETIME      NULL,
-  acc_ketua_by         INT UNSIGNED  NULL,
-  acc_ketua_at         DATETIME      NULL,
-  created_at           DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at           DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  id                     INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id                INT UNSIGNED  NOT NULL,
+  letter_type_id         INT UNSIGNED  NULL,
+  nomor_surat            VARCHAR(60)   NULL,
+  nomor_tahun            SMALLINT UNSIGNED NULL,
+  nomor_urut             INT UNSIGNED  NULL,
+  tanggal_pengajuan      DATE          NOT NULL,
+  jenis_surat            VARCHAR(100)  NOT NULL,
+  keperluan              VARCHAR(255)  NOT NULL,
+  tanggal_pelaksanaan    DATE          NULL,
+  pemohon_nama           VARCHAR(120)  NULL,
+  pemohon_nik            CHAR(16)      NULL,
+  pemohon_no_kk          CHAR(16)      NULL,
+  pemohon_tanggal_lahir  DATE          NULL,
+  pemohon_alamat         VARCHAR(255)  NULL,
+  status                 ENUM('diajukan','diproses','disetujui','ditolak') NOT NULL DEFAULT 'diajukan',
+  alasan_tolak           VARCHAR(255)  NULL,
+  created_at             DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at             DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_letters_nomor (nomor_tahun, nomor_urut),
   KEY idx_letters_status (status),
   CONSTRAINT fk_letters_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT,
-  CONSTRAINT fk_letters_sekretaris FOREIGN KEY (acc_sekretaris_by) REFERENCES users(id) ON DELETE SET NULL,
-  CONSTRAINT fk_letters_bendahara FOREIGN KEY (acc_bendahara_by) REFERENCES users(id) ON DELETE SET NULL,
-  CONSTRAINT fk_letters_ketua FOREIGN KEY (acc_ketua_by) REFERENCES users(id) ON DELETE SET NULL
+  CONSTRAINT fk_letters_type FOREIGN KEY (letter_type_id) REFERENCES letter_types(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Salinan alur ACC saat surat diajukan, agar perubahan alur tidak mengubah surat yang sedang berjalan.
+CREATE TABLE IF NOT EXISTS letter_approvals (
+  id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  letter_id    INT UNSIGNED     NOT NULL,
+  urutan       TINYINT UNSIGNED NOT NULL,
+  role_id      INT UNSIGNED     NULL,
+  role_nama    VARCHAR(60)      NOT NULL,
+  approved_by  INT UNSIGNED     NULL,
+  approved_at  DATETIME         NULL,
+  UNIQUE KEY uq_letter_approvals_step (letter_id, urutan),
+  CONSTRAINT fk_la_letter FOREIGN KEY (letter_id) REFERENCES letters(id) ON DELETE CASCADE,
+  CONSTRAINT fk_la_role FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE SET NULL,
+  CONSTRAINT fk_la_user FOREIGN KEY (approved_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Struktur kepengurusan RT/RW

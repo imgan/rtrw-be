@@ -2,6 +2,8 @@ import { pool } from '../config/db.js';
 import { hasPermission } from '../config/permissions.js';
 import { crudController } from '../utils/crud.js';
 import { HttpError } from '../utils/httpError.js';
+import { findLetterType } from './letterTypes.controller.js';
+import { notifyLetter } from '../utils/letterNotify.js';
 
 const pageParams = (query) => {
   const page = Math.max(1, Number(query.page) || 1);
@@ -25,7 +27,7 @@ export const projects = projectBase;
 export async function wargaOptions(req, res) {
   const like = `%${req.query.search || ''}%`;
   const [rows] = await pool.query(
-    `SELECT id, nama, nik, no_kk, blok, no_rumah FROM users
+    `SELECT id, nama, nik, no_kk, tanggal_lahir, alamat, blok, no_rumah FROM users
      WHERE keberadaan = 'netap' AND (nama LIKE ? OR nik LIKE ? OR no_kk LIKE ?)
      ORDER BY nama LIMIT 20`,
     [like, like, like]
@@ -114,28 +116,54 @@ export const payments = {
 };
 
 /* ---------- Surat keterangan ---------- */
+// Data pemohon diambil dari isian saat pengajuan; surat lama tanpa isian memakai data akun warga.
 const LETTER_SELECT = `
-  SELECT l.*, u.nama, u.nik, u.no_kk, u.alamat, u.blok, u.no_rumah, u.tanggal_lahir, u.jenis_kelamin,
-    s.nama AS acc_sekretaris_nama, b.nama AS acc_bendahara_nama, k.nama AS acc_ketua_nama
+  SELECT l.*, u.alamat, u.blok, u.no_rumah, u.jenis_kelamin,
+    COALESCE(l.pemohon_nama, u.nama) AS nama, COALESCE(l.pemohon_nik, u.nik) AS nik,
+    COALESCE(l.pemohon_no_kk, u.no_kk) AS no_kk, COALESCE(l.pemohon_tanggal_lahir, u.tanggal_lahir) AS tanggal_lahir
   FROM letters l
-  JOIN users u ON u.id = l.user_id
-  LEFT JOIN users s ON s.id = l.acc_sekretaris_by
-  LEFT JOIN users b ON b.id = l.acc_bendahara_by
-  LEFT JOIN users k ON k.id = l.acc_ketua_by`;
+  JOIN users u ON u.id = l.user_id`;
+const LETTER_FROM = 'FROM letters l JOIN users u ON u.id = l.user_id';
+
+const PEMOHON_FIELDS = ['pemohon_nama', 'pemohon_nik', 'pemohon_no_kk', 'pemohon_tanggal_lahir', 'pemohon_alamat'];
+const PEMOHON_LABELS = {
+  pemohon_nama: 'Nama', pemohon_nik: 'NIK', pemohon_no_kk: 'No. KK', pemohon_tanggal_lahir: 'Tanggal lahir', pemohon_alamat: 'Alamat',
+};
+const ROMAN_MONTHS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+const LETTER_STAFF = ['letters.manage', 'letters.acc'];
 
 const todayWib = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
-
-// Urutan ACC; tahap berikutnya hanya bisa dilakukan setelah tahap sebelumnya.
-const ACC_STEPS = ['sekretaris', 'bendahara', 'ketua'];
-const ROMAN_MONTHS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
-const LETTER_STAFF = ['letters.manage', ...ACC_STEPS.map((s) => `letters.acc_${s}`)];
-
 const isLetterStaff = (user) => LETTER_STAFF.some((k) => hasPermission(user.permissions, k));
+const isAdmin = (user) => user.permissions.includes('*');
+
+/** Tempelkan alur ACC (urut) ke setiap surat. */
+async function withApprovals(rows) {
+  if (!rows.length) return rows;
+  const [steps] = await pool.query(
+    `SELECT a.letter_id, a.urutan, a.role_id, a.role_nama, r.slug AS role_slug, a.approved_by, a.approved_at,
+       u.nama AS approved_by_nama
+     FROM letter_approvals a
+     LEFT JOIN roles r ON r.id = a.role_id
+     LEFT JOIN users u ON u.id = a.approved_by
+     WHERE a.letter_id IN (?) ORDER BY a.urutan`,
+    [rows.map((r) => r.id)]
+  );
+  return rows.map((row) => {
+    const approvals = steps.filter((s) => s.letter_id === row.id).map(({ letter_id, ...s }) => s);
+    const pending = ['diajukan', 'diproses'].includes(row.status);
+    return {
+      ...row,
+      approvals,
+      next_step: pending ? approvals.find((s) => !s.approved_at) || null : null,
+      disetujui_at: row.status === 'disetujui' ? approvals.at(-1)?.approved_at || null : null,
+    };
+  });
+}
 
 async function findLetter(id) {
   const [rows] = await pool.query(`${LETTER_SELECT} WHERE l.id = ?`, [id]);
   if (!rows[0]) throw new HttpError(404, 'Surat tidak ditemukan');
-  return rows[0];
+  return (await withApprovals(rows))[0];
 }
 
 async function listLetters(query, forUserId) {
@@ -147,47 +175,95 @@ async function listLetters(query, forUserId) {
     params.push(forUserId);
   }
   if (query.search) {
-    where.push('(u.nama LIKE ? OR u.nik LIKE ? OR l.nomor_surat LIKE ? OR l.jenis_surat LIKE ? OR l.keperluan LIKE ?)');
-    params.push(...Array(5).fill(`%${query.search}%`));
+    where.push('(u.nama LIKE ? OR u.nik LIKE ? OR l.pemohon_nama LIKE ? OR l.pemohon_nik LIKE ? OR l.nomor_surat LIKE ? OR l.jenis_surat LIKE ? OR l.keperluan LIKE ?)');
+    params.push(...Array(7).fill(`%${query.search}%`));
   }
   if (query.status) {
     where.push('l.status = ?');
     params.push(query.status);
   }
   const sql = whereSql(where);
-  const [[{ total }]] = await pool.query(
-    `SELECT COUNT(*) AS total FROM letters l JOIN users u ON u.id = l.user_id ${sql}`,
-    params
-  );
+  const [[{ total }]] = await pool.query(`SELECT COUNT(*) AS total ${LETTER_FROM} ${sql}`, params);
   const [rows] = await pool.query(`${LETTER_SELECT} ${sql} ORDER BY l.tanggal_pengajuan DESC, l.id DESC LIMIT ? OFFSET ?`, [
     ...params, paging.limit, paging.offset,
   ]);
-  return { data: rows, meta: metaOf(paging, total) };
+  return { data: await withApprovals(rows), meta: metaOf(paging, total) };
 }
 
-// Nomor diberikan saat ACC sekretaris; unique key mencegah nomor ganda, jadi cukup coba ulang bila bentrok.
-async function acceptSekretaris(letterId, userId) {
-  const now = new Date();
-  const tahun = now.getFullYear();
+async function activeLetterType(id) {
+  const type = id ? await findLetterType(id).catch(() => null) : null;
+  if (!type || !type.is_active) throw new HttpError(422, 'Pilih jenis surat', { letter_type_id: 'Pilih jenis surat' });
+  if (!type.approvers.length) {
+    throw new HttpError(422, 'Jenis surat ini belum memiliki alur ACC, hubungi pengurus', { letter_type_id: 'Alur ACC belum diatur' });
+  }
+  return type;
+}
+
+/** Data pemohon dari form; wajib lengkap bila jenis suratnya mengharuskan. */
+function pemohonData(body, type) {
+  const data = {};
+  for (const key of PEMOHON_FIELDS) {
+    const value = typeof body[key] === 'string' ? body[key].trim() : body[key];
+    data[key] = value || null;
+  }
+  if (type.wajib_data_pemohon) {
+    const missing = PEMOHON_FIELDS.filter((key) => !data[key]);
+    if (missing.length) {
+      throw new HttpError(
+        422,
+        `Data pemohon wajib diisi: ${missing.map((k) => PEMOHON_LABELS[k]).join(', ')}`,
+        Object.fromEntries(missing.map((k) => [k, `${PEMOHON_LABELS[k]} wajib diisi`]))
+      );
+    }
+  }
+  return data;
+}
+
+async function withConnection(work) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const result = await work(conn);
+    await conn.commit();
+    return result;
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+// Alur ACC disalin ke surat saat diajukan, jadi perubahan alur kemudian tidak memengaruhi surat ini.
+async function copyApprovals(conn, letterId, type) {
+  await conn.query('DELETE FROM letter_approvals WHERE letter_id = ?', [letterId]);
+  await conn.query('INSERT INTO letter_approvals (letter_id, urutan, role_id, role_nama) VALUES ?', [
+    type.approvers.map((s) => [letterId, s.urutan, s.role_id, s.role_nama]),
+  ]);
+}
+
+// Nomor diberikan pada ACC pertama. Baca terkunci (FOR UPDATE) agar dua ACC bersamaan tidak memakai nomor yang sama.
+async function assignNomor(conn, letterId) {
+  const [tahun, bulan] = todayWib().split('-').map(Number);
   for (let attempt = 0; attempt < 5; attempt++) {
-    const [[{ urut }]] = await pool.query(
-      'SELECT COALESCE(MAX(nomor_urut), 0) + 1 AS urut FROM letters WHERE nomor_tahun = ?',
+    const [[{ urut }]] = await conn.query(
+      'SELECT COALESCE(MAX(nomor_urut), 0) + 1 AS urut FROM letters WHERE nomor_tahun = ? FOR UPDATE',
       [tahun]
     );
-    const nomor = `${String(urut).padStart(3, '0')}/SK/RT04-RW08/${ROMAN_MONTHS[now.getMonth()]}/${tahun}`;
+    const nomor = `${String(urut).padStart(3, '0')}/SK/RT04-RW08/${ROMAN_MONTHS[bulan - 1]}/${tahun}`;
     try {
-      const [result] = await pool.query(
-        `UPDATE letters SET nomor_surat = ?, nomor_tahun = ?, nomor_urut = ?, status = 'diproses',
-           acc_sekretaris_by = ?, acc_sekretaris_at = NOW()
-         WHERE id = ? AND status = 'diajukan' AND acc_sekretaris_at IS NULL`,
-        [nomor, tahun, urut, userId, letterId]
-      );
-      return result.affectedRows === 1;
+      await conn.query('UPDATE letters SET nomor_surat = ?, nomor_tahun = ?, nomor_urut = ? WHERE id = ?', [nomor, tahun, urut, letterId]);
+      return;
     } catch (err) {
       if (err.code !== 'ER_DUP_ENTRY' || attempt === 4) throw err;
     }
   }
-  return false;
+}
+
+function assertOwnerOrManager(letter, user) {
+  if (letter.user_id !== user.sub && !hasPermission(user.permissions, 'letters.manage')) {
+    throw new HttpError(403, 'Anda tidak memiliki akses ke surat ini');
+  }
 }
 
 export const letters = {
@@ -207,38 +283,51 @@ export const letters = {
     const manage = hasPermission(req.user.permissions, 'letters.manage');
     const userId = manage && req.body.user_id ? req.body.user_id : req.user.sub;
     await assertUserExists(userId);
-    const [result] = await pool.query('INSERT INTO letters SET ?', [{
-      user_id: userId,
-      // Warga tidak boleh menentukan tanggal pengajuan sendiri (mis. tanggal mundur).
-      tanggal_pengajuan: (manage && req.body.tanggal_pengajuan) || todayWib(),
-      jenis_surat: req.body.jenis_surat,
-      keperluan: req.body.keperluan,
-      tanggal_pelaksanaan: req.body.tanggal_pelaksanaan || null,
-    }]);
-    res.status(201).json({ message: 'Permohonan surat berhasil diajukan', data: await findLetter(result.insertId) });
+    const type = await activeLetterType(req.body.letter_type_id);
+    const id = await withConnection(async (conn) => {
+      const [result] = await conn.query('INSERT INTO letters SET ?', [{
+        user_id: userId,
+        letter_type_id: type.id,
+        // Warga tidak boleh menentukan tanggal pengajuan sendiri (mis. tanggal mundur).
+        tanggal_pengajuan: (manage && req.body.tanggal_pengajuan) || todayWib(),
+        jenis_surat: type.nama,
+        keperluan: req.body.keperluan,
+        tanggal_pelaksanaan: req.body.tanggal_pelaksanaan || null,
+        ...pemohonData(req.body, type),
+      }]);
+      await copyApprovals(conn, result.insertId, type);
+      return result.insertId;
+    });
+    notifyLetter('diajukan', id);
+    res.status(201).json({ message: 'Permohonan surat berhasil diajukan', data: await findLetter(id) });
   },
 
   // Hanya bisa diubah sebelum ada ACC, agar isi surat yang sudah diperiksa tidak berubah.
   async update(req, res) {
     const letter = await findLetter(req.params.id);
-    const own = letter.user_id === req.user.sub;
-    if (!own && !hasPermission(req.user.permissions, 'letters.manage')) {
-      throw new HttpError(403, 'Anda tidak memiliki akses ke surat ini');
-    }
+    assertOwnerOrManager(letter, req.user);
     if (letter.status !== 'diajukan') throw new HttpError(422, 'Surat yang sudah diproses tidak dapat diubah');
-    const data = {};
-    for (const key of ['jenis_surat', 'keperluan']) if (req.body[key]) data[key] = req.body[key];
+
+    const typeChanged = req.body.letter_type_id && Number(req.body.letter_type_id) !== letter.letter_type_id;
+    const type = typeChanged
+      ? await activeLetterType(req.body.letter_type_id)
+      : letter.letter_type_id ? await findLetterType(letter.letter_type_id) : { wajib_data_pemohon: false };
+    const data = { ...pemohonData({ ...letter, ...req.body }, type) };
+    if (req.body.keperluan) data.keperluan = req.body.keperluan;
     if (req.body.tanggal_pelaksanaan !== undefined) data.tanggal_pelaksanaan = req.body.tanggal_pelaksanaan || null;
-    if (Object.keys(data).length) await pool.query('UPDATE letters SET ? WHERE id = ?', [data, letter.id]);
+    if (typeChanged) Object.assign(data, { letter_type_id: type.id, jenis_surat: type.nama });
+
+    await withConnection(async (conn) => {
+      await conn.query('UPDATE letters SET ? WHERE id = ?', [data, letter.id]);
+      if (typeChanged) await copyApprovals(conn, letter.id, type);
+    });
+    if (typeChanged) notifyLetter('diajukan', letter.id); // alur berganti: beri tahu approver tahap pertama yang baru
     res.json({ message: 'Permohonan surat berhasil diperbarui', data: await findLetter(letter.id) });
   },
 
   async remove(req, res) {
     const letter = await findLetter(req.params.id);
-    const own = letter.user_id === req.user.sub;
-    if (!own && !hasPermission(req.user.permissions, 'letters.manage')) {
-      throw new HttpError(403, 'Anda tidak memiliki akses ke surat ini');
-    }
+    assertOwnerOrManager(letter, req.user);
     if (!['diajukan', 'ditolak'].includes(letter.status)) {
       throw new HttpError(422, 'Surat yang sudah mendapat ACC tidak dapat dihapus');
     }
@@ -246,31 +335,28 @@ export const letters = {
     res.json({ message: 'Permohonan surat berhasil dihapus' });
   },
 
+  // ACC tahap berikutnya; hanya pengguna dengan role tahap tersebut (atau administrator) yang boleh.
   async acc(req, res) {
-    const { tahap } = req.body;
-    if (!hasPermission(req.user.permissions, `letters.acc_${tahap}`)) {
-      throw new HttpError(403, `Anda tidak memiliki hak ACC ${tahap}`);
-    }
-    const letter = await findLetter(req.params.id);
-    const index = ACC_STEPS.indexOf(tahap);
-    if (index > 0 && !letter[`acc_${ACC_STEPS[index - 1]}_at`]) {
-      throw new HttpError(422, `Surat harus mendapat ACC ${ACC_STEPS[index - 1]} terlebih dahulu`);
-    }
+    const step = await withConnection(async (conn) => {
+      const [[letter]] = await conn.query('SELECT id, status, nomor_surat FROM letters WHERE id = ? FOR UPDATE', [req.params.id]);
+      if (!letter) throw new HttpError(404, 'Surat tidak ditemukan');
+      if (!['diajukan', 'diproses'].includes(letter.status)) throw new HttpError(422, 'Surat sudah tidak dapat diproses');
 
-    let done;
-    if (tahap === 'sekretaris') {
-      done = await acceptSekretaris(letter.id, req.user.sub);
-    } else {
-      const finalStatus = tahap === 'ketua' ? 'disetujui' : 'diproses';
-      const [result] = await pool.query(
-        `UPDATE letters SET status = ?, acc_${tahap}_by = ?, acc_${tahap}_at = NOW()
-         WHERE id = ? AND status = 'diproses' AND acc_${tahap}_at IS NULL`,
-        [finalStatus, req.user.sub, letter.id]
-      );
-      done = result.affectedRows === 1;
-    }
-    if (!done) throw new HttpError(422, 'Surat sudah di-ACC atau sudah tidak dapat diproses');
-    res.json({ message: `ACC ${tahap} berhasil`, data: await findLetter(letter.id) });
+      const [steps] = await conn.query('SELECT * FROM letter_approvals WHERE letter_id = ? ORDER BY urutan', [letter.id]);
+      const next = steps.find((s) => !s.approved_at);
+      if (!next) throw new HttpError(422, 'Semua tahap ACC surat ini sudah selesai');
+      if (!isAdmin(req.user) && next.role_id !== req.user.role_id) {
+        throw new HttpError(403, `Tahap ACC saat ini adalah ${next.role_nama}, bukan role Anda`);
+      }
+
+      await conn.query('UPDATE letter_approvals SET approved_by = ?, approved_at = NOW() WHERE id = ?', [req.user.sub, next.id]);
+      if (!letter.nomor_surat) await assignNomor(conn, letter.id);
+      const last = next.urutan === steps.at(-1).urutan;
+      await conn.query('UPDATE letters SET status = ? WHERE id = ?', [last ? 'disetujui' : 'diproses', letter.id]);
+      return next;
+    });
+    notifyLetter('acc', Number(req.params.id));
+    res.json({ message: `ACC ${step.role_nama} berhasil`, data: await findLetter(req.params.id) });
   },
 
   async reject(req, res) {
@@ -279,6 +365,7 @@ export const letters = {
       [req.body.alasan, req.params.id]
     );
     if (result.affectedRows !== 1) throw new HttpError(422, 'Surat ini sudah tidak dapat ditolak');
+    notifyLetter('ditolak', Number(req.params.id));
     res.json({ message: 'Permohonan surat ditolak', data: await findLetter(req.params.id) });
   },
 };

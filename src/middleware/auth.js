@@ -21,7 +21,7 @@ export async function authenticate(req, res, next) {
 
   const [rows] = await pool.query(
     `SELECT u.id, u.nama, u.is_active, u.keberadaan, u.token_version, u.must_change_pin, u.must_change_password,
-       r.slug AS role, r.permissions
+       u.role_id, r.slug AS role, r.permissions
      FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ?`,
     [payload.sub]
   );
@@ -42,7 +42,7 @@ export async function authenticate(req, res, next) {
     res.set('X-Session-Token', signToken({ id: user.id, role_slug: user.role, token_version: user.token_version }, portal, isRemembered(payload)));
   }
 
-  req.user = { sub: user.id, nama: user.nama, role: user.role, portal, permissions: parsePermissions(user.permissions) };
+  req.user = { sub: user.id, nama: user.nama, role: user.role, role_id: user.role_id, portal, permissions: parsePermissions(user.permissions) };
   next();
 }
 

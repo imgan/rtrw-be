@@ -6,7 +6,8 @@ import bcrypt from 'bcryptjs';
 import { randomPassword, randomPin } from '../src/utils/identity.js';
 import { HOME_DEFAULTS } from '../src/config/homeDefaults.js';
 import { STRUKTUR_DEFAULTS } from '../src/config/strukturDefaults.js';
-import { SYSTEM_ROLES } from '../src/config/permissions.js';
+import { SYSTEM_ROLES, parsePermissions } from '../src/config/permissions.js';
+import { DEFAULT_APPROVER_SLUGS, DEFAULT_LETTER_TYPES, LEGACY_ACC_PERMISSIONS } from '../src/config/letterDefaults.js';
 
 const {
   DB_HOST = 'localhost',
@@ -94,6 +95,80 @@ async function migrateUsers(conn) {
   if (hasLegacyRole) {
     await conn.query('ALTER TABLE users DROP INDEX idx_users_role, DROP COLUMN role');
     console.log('✔ Kolom role lama dihapus');
+  }
+}
+
+// Jenis surat bawaan, data pemohon di surat, dan alur ACC dinamis (menggantikan kolom acc_sekretaris/bendahara/ketua).
+async function migrateLetters(conn) {
+  const newColumns = [
+    ['letter_type_id', 'INT UNSIGNED NULL AFTER user_id'],
+    ['pemohon_nama', 'VARCHAR(120) NULL AFTER tanggal_pelaksanaan'],
+    ['pemohon_nik', 'CHAR(16) NULL AFTER pemohon_nama'],
+    ['pemohon_no_kk', 'CHAR(16) NULL AFTER pemohon_nik'],
+    ['pemohon_tanggal_lahir', 'DATE NULL AFTER pemohon_no_kk'],
+    ['pemohon_alamat', 'VARCHAR(255) NULL AFTER pemohon_tanggal_lahir'],
+  ];
+  for (const [column, definition] of newColumns) {
+    if (!(await columnExists(conn, 'letters', column))) {
+      await conn.query(`ALTER TABLE letters ADD COLUMN ${column} ${definition}`);
+      if (column === 'letter_type_id') {
+        await conn.query(
+          'ALTER TABLE letters ADD CONSTRAINT fk_letters_type FOREIGN KEY (letter_type_id) REFERENCES letter_types(id) ON DELETE SET NULL'
+        );
+      }
+      console.log(`✔ Kolom letters.${column} ditambahkan`);
+    }
+  }
+
+  const [roles] = await conn.query('SELECT id, slug, nama, permissions FROM roles');
+  const roleBySlug = Object.fromEntries(roles.map((r) => [r.slug, r]));
+  const defaultFlow = DEFAULT_APPROVER_SLUGS.map((s) => roleBySlug[s]).filter(Boolean);
+
+  // Hak ACC per tahap lama → satu hak letters.acc.
+  for (const role of roles) {
+    const perms = parsePermissions(role.permissions);
+    if (!perms.some((p) => LEGACY_ACC_PERMISSIONS.includes(p))) continue;
+    const next = [...new Set(perms.map((p) => (LEGACY_ACC_PERMISSIONS.includes(p) ? 'letters.acc' : p)))];
+    await conn.query('UPDATE roles SET permissions = ? WHERE id = ?', [JSON.stringify(next), role.id]);
+    console.log(`✔ Hak ACC surat role "${role.nama}" diperbarui`);
+  }
+
+  // Jenis bawaan + jenis yang sudah dipakai surat lama, masing-masing dengan alur bawaan.
+  const [usedNames] = await conn.query('SELECT DISTINCT jenis_surat AS nama FROM letters');
+  const [existingTypes] = await conn.query('SELECT nama FROM letter_types');
+  const known = new Set(existingTypes.map((t) => t.nama));
+  const wanted = existingTypes.length ? usedNames.map((r) => r.nama) : [...DEFAULT_LETTER_TYPES, ...usedNames.map((r) => r.nama)];
+  for (const nama of new Set(wanted)) {
+    if (known.has(nama)) continue;
+    const [result] = await conn.query('INSERT INTO letter_types (nama) VALUES (?)', [nama]);
+    for (const [i, role] of defaultFlow.entries()) {
+      await conn.query('INSERT INTO letter_type_approvers (letter_type_id, urutan, role_id) VALUES (?, ?, ?)', [result.insertId, i + 1, role.id]);
+    }
+    console.log(`✔ Jenis surat "${nama}" dibuat`);
+  }
+  await conn.query('UPDATE letters l JOIN letter_types t ON t.nama = l.jenis_surat SET l.letter_type_id = t.id WHERE l.letter_type_id IS NULL');
+
+  // Riwayat ACC lama dipindah ke letter_approvals, lalu kolom lamanya dihapus.
+  if (await columnExists(conn, 'letters', 'acc_sekretaris_by')) {
+    const legacy = [['sekretaris', 'Sekretaris'], ['bendahara', 'Bendahara'], ['ketua', 'Ketua RW/RT']];
+    for (const [i, [slug, label]] of legacy.entries()) {
+      const role = roleBySlug[slug];
+      await conn.query(
+        `INSERT IGNORE INTO letter_approvals (letter_id, urutan, role_id, role_nama, approved_by, approved_at)
+         SELECT id, ?, ?, ?, acc_${slug}_by, acc_${slug}_at FROM letters`,
+        [i + 1, role?.id ?? null, role?.nama ?? label]
+      );
+    }
+    await conn.query(
+      `ALTER TABLE letters
+         DROP FOREIGN KEY fk_letters_sekretaris, DROP FOREIGN KEY fk_letters_bendahara, DROP FOREIGN KEY fk_letters_ketua`
+    );
+    await conn.query(
+      `ALTER TABLE letters
+         DROP COLUMN acc_sekretaris_by, DROP COLUMN acc_sekretaris_at, DROP COLUMN acc_bendahara_by,
+         DROP COLUMN acc_bendahara_at, DROP COLUMN acc_ketua_by, DROP COLUMN acc_ketua_at`
+    );
+    console.log('✔ Riwayat ACC surat dipindahkan ke alur ACC baru');
   }
 }
 
@@ -249,6 +324,7 @@ try {
 
   await seedRoles(conn);
   await migrateUsers(conn);
+  await migrateLetters(conn);
   await seedAdmin(conn);
   await seedContent(conn);
 } finally {

@@ -104,7 +104,7 @@ const JENIS = {
   domisili: 'Surat Keterangan Domisili',
   usaha: 'Surat Keterangan Usaha',
   tidakMampu: 'Surat Keterangan Tidak Mampu',
-  pengantar: 'Surat Pengantar KTP/KK',
+  pengantar: 'Surat Pengantar KK',
 };
 
 const photos = (name, count) => JSON.stringify(Array.from({ length: count }, (_, i) => `/images/dummy/${name}-${i + 1}.jpg`));
@@ -256,33 +256,39 @@ async function seed(conn) {
     urut += 1;
     return { nomor_tahun: 2026, nomor_urut: urut, nomor_surat: `${String(urut).padStart(3, '0')}/SK/RT04-RW08/${romawi}/2026` };
   };
-  const accSekretaris = (at) => ({ acc_sekretaris_by: ratna, acc_sekretaris_at: at });
-  const accBendahara = (at) => ({ acc_bendahara_by: agus, acc_bendahara_at: at });
-  const accKetua = (at) => ({ acc_ketua_by: suryadi, acc_ketua_at: at });
-  const letter = (user_id, tanggal_pengajuan, jenis_surat, keperluan, tanggal_pelaksanaan, extra = {}) =>
-    insert('letters', { user_id, tanggal_pengajuan, jenis_surat, keperluan, tanggal_pelaksanaan, ...extra });
+  // Alur ACC mengikuti jenis surat (dibuat oleh db:init); tiap tahap di-ACC oleh pengurus dengan role tersebut.
+  const [typeRows] = await conn.query('SELECT id, nama FROM letter_types');
+  const typeId = Object.fromEntries(typeRows.map((t) => [t.nama, t.id]));
+  const [flowRows] = await conn.query(
+    'SELECT a.letter_type_id, a.urutan, a.role_id, r.nama AS role_nama FROM letter_type_approvers a JOIN roles r ON r.id = a.role_id ORDER BY a.urutan'
+  );
+  const approverOf = { [roleId.sekretaris]: ratna, [roleId.bendahara]: agus, [roleId.ketua]: suryadi };
+  const letter = async (user_id, tanggal_pengajuan, jenis_surat, keperluan, tanggal_pelaksanaan, extra = {}, accAt = []) => {
+    const id = await insert('letters', { user_id, letter_type_id: typeId[jenis_surat] ?? null, tanggal_pengajuan, jenis_surat, keperluan, tanggal_pelaksanaan, ...extra });
+    for (const [i, step] of flowRows.filter((f) => f.letter_type_id === typeId[jenis_surat]).entries()) {
+      await conn.query(
+        'INSERT INTO letter_approvals (letter_id, urutan, role_id, role_nama, approved_by, approved_at) VALUES (?, ?, ?, ?, ?, ?)',
+        [id, step.urutan, step.role_id, step.role_nama, accAt[i] ? approverOf[step.role_id] ?? admin.id : null, accAt[i] ?? null]
+      );
+    }
+  };
 
-  await letter(person['Joko Susilo'], '2026-08-11', JENIS.domisili, 'Persyaratan pembukaan rekening bank', '2026-08-18', {
-    ...nomor('VIII'), status: 'disetujui', ...accSekretaris('2026-08-12 09:15:00'), ...accBendahara('2026-08-12 16:40:00'), ...accKetua('2026-08-13 08:05:00'),
-  });
-  await letter(person['Rudi Hartono'], '2026-09-07', JENIS.usaha, 'Pengajuan pinjaman modal usaha warung', '2026-09-14', {
-    ...nomor('IX'), status: 'disetujui', ...accSekretaris('2026-09-08 10:00:00'), ...accBendahara('2026-09-08 19:20:00'), ...accKetua('2026-09-09 07:45:00'),
-  });
-  await letter(admin.id, '2026-10-05', JENIS.domisili, 'Perpanjangan dokumen kendaraan', '2026-10-12', {
-    ...nomor('X'), status: 'disetujui', ...accSekretaris('2026-10-06 08:30:00'), ...accBendahara('2026-10-06 13:10:00'), ...accKetua('2026-10-07 09:00:00'),
-  });
-  await letter(person['Sri Wahyuni'], '2026-10-19', JENIS.tidakMampu, 'Pengajuan keringanan biaya berobat', '2026-10-26', {
-    ...nomor('X'), status: 'diproses', ...accSekretaris('2026-10-20 09:40:00'), ...accBendahara('2026-10-21 15:00:00'),
-  });
-  await letter(person['Hendra Wijaya'], '2026-10-27', JENIS.pengantar, 'Perubahan data Kartu Keluarga', '2026-11-03', {
-    ...nomor('X'), status: 'diproses', ...accSekretaris('2026-10-28 11:25:00'),
-  });
+  await letter(person['Joko Susilo'], '2026-08-11', JENIS.domisili, 'Persyaratan pembukaan rekening bank', '2026-08-18',
+    { ...nomor('VIII'), status: 'disetujui' }, ['2026-08-12 09:15:00', '2026-08-12 16:40:00', '2026-08-13 08:05:00']);
+  await letter(person['Rudi Hartono'], '2026-09-07', JENIS.usaha, 'Pengajuan pinjaman modal usaha warung', '2026-09-14',
+    { ...nomor('IX'), status: 'disetujui' }, ['2026-09-08 10:00:00', '2026-09-08 19:20:00', '2026-09-09 07:45:00']);
+  await letter(admin.id, '2026-10-05', JENIS.domisili, 'Perpanjangan dokumen kendaraan', '2026-10-12',
+    { ...nomor('X'), status: 'disetujui' }, ['2026-10-06 08:30:00', '2026-10-06 13:10:00', '2026-10-07 09:00:00']);
+  await letter(person['Sri Wahyuni'], '2026-10-19', JENIS.tidakMampu, 'Pengajuan keringanan biaya berobat', '2026-10-26',
+    { ...nomor('X'), status: 'diproses' }, ['2026-10-20 09:40:00', '2026-10-21 15:00:00']);
+  await letter(person['Hendra Wijaya'], '2026-10-27', JENIS.pengantar, 'Perubahan data Kartu Keluarga', '2026-11-03',
+    { ...nomor('X'), status: 'diproses' }, ['2026-10-28 11:25:00']);
   await letter(person['Yusuf Maulana'], '2026-10-14', JENIS.domisili, 'Melamar pekerjaan', '2026-10-20', {
     status: 'ditolak', alasan_tolak: 'Berkas pendukung belum lengkap, harap lampirkan surat keterangan kost',
   });
   await letter(person['Dewi Lestari'], '2026-11-01', JENIS.usaha, 'Pendaftaran izin usaha katering', '2026-11-09');
   await letter(person['Wulan Sari'], '2026-11-02', JENIS.pengantar, 'Pembuatan KTP anak', '2026-11-10');
-  await letter(admin.id, '2026-11-02', JENIS.tidakMampu, 'Contoh pengajuan yang masih menunggu ACC sekretaris', '2026-11-12');
+  await letter(admin.id, '2026-11-02', JENIS.tidakMampu, 'Contoh pengajuan yang masih menunggu ACC pertama', '2026-11-12');
 
   const officialId = {};
   for (const [nama, jabatan, satuan, label, warna, no_wa, domisili, status_label, urutan] of OFFICIALS) {
